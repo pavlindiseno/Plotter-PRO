@@ -1,21 +1,32 @@
 const cachePrefix = 'plotter-facil-app-';
-const cacheName = cachePrefix + '2';
+const cacheName = cachePrefix + '3';
+const appScript = './app.mjs?v=9';
 const assets = [
-  './', './manifest.webmanifest', './install.js', './style.css?v=6', './app.mjs?v=8',
-  './engine.mjs?v=6', './engine.mjs', './contour.mjs', './plotter-logo.png',
+  './', './manifest.webmanifest', './install.js?v=2', './style.css?v=6', appScript,
+  './engine.mjs?v=7', './contour.mjs?v=2', './plotter-logo.png',
   './icon-192.png', './icon-512.png', './vendor/pdf-lib.js', './vendor/clipper.js',
   './vendor/pdf.mjs', './vendor/pdf.worker.mjs',
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(assets)));
+  event.waitUntil((async () => {
+    const cache = await caches.open(cacheName);
+    await cache.addAll(assets.map((asset) => new Request(new URL(asset,self.registration.scope),{cache:'reload'})));
+    const home = await cache.match(self.registration.scope);
+    if (!(await home?.text())?.includes(appScript)) {
+      throw new Error('La página de inicio de esta versión todavía no está disponible.');
+    }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(caches.keys().then((keys) => Promise.all(
-    keys.filter((key) => key.startsWith(cachePrefix) && key !== cacheName)
-      .map((key) => caches.delete(key))
-  )));
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((key) => key.startsWith(cachePrefix) && key !== cacheName)
+      .map((key) => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('fetch', (event) => {
@@ -23,17 +34,15 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || !request.url.startsWith(self.registration.scope)) return;
 
   event.respondWith((async () => {
+    const cache = await caches.open(cacheName);
+    if (request.mode === 'navigate') {
+      const home = await cache.match(self.registration.scope);
+      if (home) return home;
+    }
     try {
       return await fetch(request);
     } catch {
-      const cache = await caches.open(cacheName);
-      const saved = await cache.match(request);
-      if (saved) return saved;
-      if (request.mode === 'navigate') {
-        const home = await cache.match(self.registration.scope);
-        if (home) return home;
-      }
-      return Response.error();
+      return (await cache.match(request)) ?? Response.error();
     }
   })());
 });

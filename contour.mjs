@@ -1,4 +1,4 @@
-import {PT} from './engine.mjs';
+import {PT} from './engine.mjs?v=7';
 const grid=1000/PT;
 const edgeTable=[[],[[0,3]],[[1,0]],[[1,3]],[[2,1]],[[0,3],[2,1]],[[2,0]],[[2,3]],
   [[3,2]],[[0,2]],[[1,0],[3,2]],[[1,2]],[[3,1]],[[0,1]],[[3,0]],[]];
@@ -102,7 +102,8 @@ export function detect(image,box,tolerance){
   const epsilon=Math.max(75,Math.min(220,Math.max(sx,sy)*grid*.85));
   const paths=borders(maskFrom(image,tolerance),width,height)
     .filter((path)=>{
-      const area=Clipper.Area(path);
+      // Interior borders wind in the opposite direction. Keep their winding for the union.
+      const area=Math.abs(Clipper.Area(path));
       return area>=Math.max(8,.12*PT*PT/(sx*sy)) && area<.997*width*height;
     })
     .map((path)=>simplify(path.map(({X,Y})=>({

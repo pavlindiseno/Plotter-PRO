@@ -423,24 +423,36 @@ function registrationMarks(length, margin, left, right) {
 }
 
 export function layout(source, settings) {
-  const {roll, quantity, gap, margin, bleed} = settings;
   validateLayout(settings);
-  const {artwork, printBounds, width, height} = itemBounds(source, bleed);
+  const bounds = itemBounds(source, settings.bleed);
+  const original = layoutGrid(bounds, source, settings, false);
+  const rotated = settings.optimize === false ? null : layoutGrid(bounds, source, settings, true);
+  const best = rotated && !rotated.error && (original.error || rotated.total < original.total - 1e-7)
+    ? rotated : original;
+  if (best.error) bad(best.error);
+  return {...bounds, ...best};
+}
+
+function layoutGrid(bounds, source, {roll, quantity, gap, margin}, rotated) {
+  const width = rotated ? bounds.height : bounds.width;
+  const height = rotated ? bounds.width : bounds.height;
+  const cutWidth = rotated ? source.sourceHeight : source.sourceWidth;
+  const cutHeight = rotated ? source.sourceWidth : source.sourceHeight;
   const inset = margin + 8;
-  const pitchX = source.sourceWidth + gap;
-  const pitchY = source.sourceHeight + gap;
+  const pitchX = cutWidth + gap;
+  const pitchY = cutHeight + gap;
   const available = roll - 2*inset;
-  if (available + 1e-7 < width) bad('La página de la etiqueta y las zonas de registro no caben en este ancho de bobina.');
+  if (available + 1e-7 < width) return {error:'La página de la etiqueta y las zonas de registro no caben en este ancho de bobina.'};
   const potential = 1 + Math.floor((available - width + 1e-7) / pitchX);
   const columns = Math.min(quantity, potential);
   const rows = Math.ceil(quantity / columns);
-  const required = Math.max(columns > 1 ? width-source.sourceWidth : 0, rows > 1 ? height-source.sourceHeight : 0);
+  const required = Math.max(columns > 1 ? width-cutWidth : 0, rows > 1 ? height-cutHeight : 0);
   if (gap + 1e-7 < required) {
-    bad('La página del PDF sobresale del contorno. Para que las gráficas no se solapen, usa al menos ' +
-      (Math.ceil(required*100)/100).toLocaleString('es-ES') + ' mm de separación o ajusta el recorte del original.');
+    return {error:'La página del PDF sobresale del contorno. Para que las gráficas no se solapen, usa al menos ' +
+      (Math.ceil(required*100)/100).toLocaleString('es-ES') + ' mm de separación o ajusta el recorte del original.'};
   }
   const rowsPerPage = Math.max(0, 1 + Math.floor((5000-2*inset-height + 1e-7)/pitchY));
-  if (!rowsPerPage) bad('La etiqueta con los márgenes supera el largo máximo de un paño PDF.');
+  if (!rowsPerPage) return {error:'La etiqueta con los márgenes supera el largo máximo de un paño PDF.'};
   const mountedWidth = width+(columns-1)*pitchX;
   const left = (roll-mountedWidth)/2;
   const right = left+mountedWidth;
@@ -451,17 +463,17 @@ export function layout(source, settings) {
     const rowCount = Math.ceil(count/columns);
     const length = height+(rowCount-1)*pitchY+2*inset;
     const positions = Array.from({length:count}, (_, index) => [
-      left+(index%columns)*pitchX, inset+Math.floor(index/columns)*pitchY,
+      left+(index%columns)*pitchX, inset+Math.floor(index/columns)*pitchY, 0, rotated,
     ]);
     const marks = registrationMarks(length, margin, left, right);
     panels.push({length, positions, marks, rows:rowCount});
     remaining -= count;
   }
-  return {roll, quantity, columns, rows, panels, artwork, printBounds, width, height, gap, total:panels.reduce((n,p) => n+p.length,0)};
+  return {roll, quantity, columns, rows, panels, gap, total:panels.reduce((n,p) => n+p.length,0)};
 }
 
 export function layoutMixed(sources, settings) {
-  const {roll, quantity, gap, margin, bleed} = settings;
+  const {roll, quantity, gap, margin, bleed, optimize = true} = settings;
   validateLayout(settings);
   const count = sources.length * quantity;
   if (!sources.length || count > 50000) bad('El montaje admite entre 1 y 50.000 etiquetas en total.');
@@ -471,11 +483,33 @@ export function layoutMixed(sources, settings) {
   const maxLength = 5000 - 2*inset;
   const items = sources.map((source,index) => {
     const item = itemBounds(source, bleed ?? (source.autoCrop ? Math.min(1,gap/2) : null));
-    if (item.width > available + 1e-7) bad('La página '+(index+1)+' y sus zonas de registro no caben en el ancho de bobina.');
-    if (item.height > maxLength + 1e-7) bad('La página '+(index+1)+' con los márgenes supera el largo máximo de un paño PDF.');
-    return {...item,source};
+    const orientations = [{width:item.width,height:item.height,rotated:false}];
+    if (optimize && item.width !== item.height) orientations.push({width:item.height,height:item.width,rotated:true});
+    const fitting = orientations.filter(({width,height}) => width <= available+1e-7 && height <= maxLength+1e-7);
+    if (!fitting.length) {
+      if (orientations.every(({width}) => width > available+1e-7))
+        bad('La página '+(index+1)+' y sus zonas de registro no caben en el ancho de bobina.');
+      bad('La página '+(index+1)+' con los márgenes supera el largo máximo de un paño PDF.');
+    }
+    return {...item,source,orientations:fitting};
   });
+  const dimensions = {roll,quantity,gap,margin,inset,available,maxLength};
+  let best = layoutRows(items.map((item) => item.orientations.slice(0,1)),dimensions);
+  const orders = optimize ? [
+    () => 0,
+    (a,b) => a.height-b.height,
+    (a,b) => a.width-b.width,
+    (a,b) => Number(b.rotated)-Number(a.rotated),
+  ] : [];
+  for (const order of orders) {
+    const orientations = items.map((item) => item.orientations.slice().sort(order));
+    const candidate = layoutRows(orientations,dimensions);
+    if (candidate.total < best.total-1e-7) best = candidate;
+  }
+  return {roll, quantity:count, items, ...best};
+}
 
+function layoutRows(orientations, {roll, quantity, gap, margin, inset, available, maxLength}) {
   const panels = [];
   let row = {width:0,height:0,labels:[]};
   let rows = [];
@@ -487,7 +521,7 @@ export function layoutMixed(sources, settings) {
     const positions = [];
     for (const current of rows) {
       const left = (roll-current.width)/2;
-      for (const [x,index] of current.labels) positions.push([left+x,y,index]);
+      for (const [x,index,rotated] of current.labels) positions.push([left+x,y,index,rotated]);
       y += current.height+gap;
     }
     const fullLength = length+2*inset;
@@ -504,17 +538,21 @@ export function layoutMixed(sources, settings) {
     row = {width:0,height:0,labels:[]};
   }
   for (let copy = 0; copy < quantity; copy++) {
-    for (const [index,{width,height}] of items.entries()) {
-      if (row.labels.length && row.width+gap+width > available+1e-7) finishRow();
+    for (const [index,choices] of orientations.entries()) {
+      const next = row.labels.length
+        ? choices.find(({width}) => row.width+gap+width <= available+1e-7)
+        : choices[0];
+      if (!next) finishRow();
+      const {width,height,rotated} = next ?? choices[0];
       const x = row.labels.length ? row.width+gap : 0;
-      row.labels.push([x,index]);
+      row.labels.push([x,index,rotated]);
       row.width = x+width;
       row.height = Math.max(row.height,height);
     }
   }
   finishRow();
   finishPanel();
-  return {roll, quantity:count, rows:rowCount, items, panels, total:panels.reduce((n,p) => n+p.length,0)};
+  return {rows:rowCount, panels, total:panels.reduce((n,p) => n+p.length,0)};
 }
 
 function spot(context) {
@@ -528,16 +566,17 @@ function addPanel(doc, items, plan, panel) {
   page.setTrimBox(0,0, plan.roll*PT,panel.length*PT);
   const registered = new Set();
   let mounted = '';
-  for (const [x, y, index=0] of panel.positions) {
-    const {ref,artwork,height} = items[index];
+  for (const [x, y, index=0, rotated=false] of panel.positions) {
+    const {ref,artwork,width,height} = items[index];
     const label = 'Etiqueta'+index;
     if (!registered.has(index)) {
       page.node.setXObject(name(label), ref);
       registered.add(index);
     }
-    const offsetX = x*PT-artwork[0];
-    const offsetY = (panel.length-y-height)*PT-artwork[1];
-    mounted += 'q 1 0 0 1 '+line(offsetX)+' '+line(offsetY)+' cm /'+label+' Do Q\n';
+    const matrix = rotated
+      ? [0,-1,1,0,x*PT-artwork[1],(panel.length-y-width)*PT+artwork[2]]
+      : [1,0,0,1,x*PT-artwork[0],(panel.length-y-height)*PT-artwork[1]];
+    mounted += 'q '+matrix.map(line).join(' ')+' cm /'+label+' Do Q\n';
   }
   mounted += 'q 0 0 0 1 k\n';
   for (const [x, y] of panel.marks) {
@@ -563,7 +602,7 @@ async function printDocument(source,plan) {
 
 function mountItems(source,plan) {
   return plan.items ?? [{source,artwork:plan.artwork ?? source.artwork,
-    printBounds:plan.printBounds ?? source.artwork,height:plan.height}];
+    printBounds:plan.printBounds ?? source.artwork,width:plan.width,height:plan.height}];
 }
 
 function printItem(print,copier,{source,printBounds}) {

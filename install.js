@@ -25,7 +25,7 @@ window.addEventListener('appinstalled', () => {
 });
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js').catch((error) => {
+  navigator.serviceWorker.register('./sw.js', {updateViaCache:'none'}).catch((error) => {
     console.warn('No se pudo activar la caché de Plotter Fácil.', error);
   });
 }

@@ -12,8 +12,8 @@
 <link rel="stylesheet" href="./style.css?v=6">
 <script src="./vendor/pdf-lib.js" defer></script>
 <script src="./vendor/clipper.js" defer></script>
-<script type="module" src="./app.mjs?v=8"></script>
-<script defer src="./install.js"></script>
+<script type="module" src="./app.mjs?v=9"></script>
+<script defer src="./install.js?v=2"></script>
 </head>
 <body>
 <header class="top"><div class="top-inner">
@@ -82,6 +82,7 @@
           <label id="quantity-mixed" hidden>Copias de cada página <span class="field"><input id="batch-copies" type="number" min="1" max="50000" value="1"><span>uds.</span></span></label>
           <label>Entre contornos <span class="field"><input id="gap" type="number" min="0" step="any" value="3"><span>mm</span></span></label>
           <label>Margen exterior <span class="field"><input id="margin" type="number" min="0" step="any" value="10"><span>mm</span></span></label>
+          <label>Orientación <select id="orientation"><option value="optimize">Optimizar material</option><option value="original">Mantener original</option></select></label>
         </div>
         <p class="field-help">Mide el ancho que admite el montaje. El margen exterior deja sitio para el registro OPOS.</p>
         <details class="crop">

@@ -1,5 +1,5 @@
-import {PT, inspectPages, openImage, artworkSize, scaleSource, withContour, layout, layoutMixed, build, renderSource, sample} from './engine.mjs?v=6';
-import {detect, offsetPaths} from './contour.mjs';
+import {PT, inspectPages, openImage, artworkSize, scaleSource, withContour, layout, layoutMixed, build, renderSource, sample} from './engine.mjs?v=7';
+import {detect, offsetPaths} from './contour.mjs?v=2';
 
 const by = (id) => document.getElementById(id);
 const fmt = (value) => value.toLocaleString('es-ES', {maximumFractionDigits:2});
@@ -153,6 +153,7 @@ function recompute() {
   by('quantity-mixed').hidden=!batch;
   if (model.source || batch?.ready) {
     const options = Object.fromEntries(['roll','quantity','gap','margin'].map((key) => [key, by(key).valueAsNumber]));
+    options.optimize = by('orientation').value === 'optimize';
     options.bleed = by('bleed').value === '' && !by('bleed').validity.badInput ? null : by('bleed').valueAsNumber;
     try {
       if (batch) {
@@ -187,6 +188,9 @@ function recompute() {
     ? fmt(batch.entries.length)+' páginas · Tamaños originales'
     : model.source ? 'Etiqueta de '+fmt(model.source.sourceWidth)+' × '+fmt(model.source.sourceHeight)+' mm'
     : model.original ? 'Ajusta la línea de corte para ver el montaje.' : 'Carga un archivo para calcular el montaje.';
+  if (plan?.panels.some(({positions}) => positions.some((position) => position[3]))) {
+    by('proof-info').textContent += ' · Giro de 90° aplicado';
+  }
   refreshButtons();
   scheduleDraw();
 }
@@ -354,6 +358,11 @@ async function load(name,read) {
   }
 }
 
+function positionPreview(ctx,x,y,height,rotated) {
+  if (rotated) ctx.transform(0,1,-1,0,x+height,y);
+  else ctx.translate(x,y);
+}
+
 function draw() {
   const plan = model.plan;
   if (!plan) { by('proof-marks').textContent = ''; return; }
@@ -377,27 +386,30 @@ function draw() {
   const items=plan.items ?? [{...plan,source:model.source}];
   const thumbs=model.batch ? model.batch.entries.map((entry)=>entry.thumb) : [model.thumb];
   if (model.mode !== 'cut') {
-    for (const [x,y,index=0] of panel.positions) {
+    for (const [x,y,index=0,rotated=false] of panel.positions) {
       const {source,printBounds,artwork,width,height}=items[index];
       const thumb=thumbs[index];
+      ctx.save();
+      positionPreview(ctx,x,y,height,rotated);
       if (thumb) {
         const [left,bottom,right,top]=source.artwork;
         const [x0,y0,x1,y1]=printBounds;
         const sx=thumb.width/(right-left),sy=thumb.height/(top-bottom);
         const dx=(x0-artwork[0])/PT,dy=(artwork[3]-y1)/PT;
-        if (x1>x0 && y1>y0) ctx.drawImage(thumb,(x0-left)*sx,(top-y1)*sy,(x1-x0)*sx,(y1-y0)*sy,x+dx,y+dy,(x1-x0)/PT,(y1-y0)/PT);
+        if (x1>x0 && y1>y0) ctx.drawImage(thumb,(x0-left)*sx,(top-y1)*sy,(x1-x0)*sx,(y1-y0)*sy,dx,dy,(x1-x0)/PT,(y1-y0)/PT);
       } else {
         ctx.fillStyle = '#eff4ef';
-        ctx.fillRect(x,y,width,height);
+        ctx.fillRect(0,0,width,height);
         ctx.strokeStyle = '#9cafa1';
-        ctx.strokeRect(x,y,width,height);
+        ctx.strokeRect(0,0,width,height);
       }
+      ctx.restore();
     }
   }
   if (model.mode !== 'print') {
     const outlines=new Map();
     ctx.strokeStyle = '#c21b72';
-    for (const [x,y,index=0] of panel.positions) {
+    for (const [x,y,index=0,rotated=false] of panel.positions) {
       if (!outlines.has(index)) {
         const {source,artwork:[left,,,top]}=items[index];
         const vector=new Path2D();
@@ -413,7 +425,7 @@ function draw() {
         outlines.set(index,vector);
       }
       ctx.save();
-      ctx.translate(x,y);
+      positionPreview(ctx,x,y,items[index].height,rotated);
       ctx.stroke(outlines.get(index));
       ctx.restore();
     }
