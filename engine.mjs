@@ -388,9 +388,7 @@ export function scaleSource(source,mode,value,referenceWidth) {
 export function withContour(source,paths) {
   const trim=coordinates(paths);
   if (trim[2]<=trim[0] || trim[3]<=trim[1] || !trim.every(Number.isFinite)) bad('El contorno no tiene un ancho y alto válidos.');
-  const cutContent='/CC CS 1 SCN 0.25 w\n'+paths.map((path)=>
-    path.map(([op,...values])=>(values.length?values.map(line).join(' ')+' ':'')+op).join('\n')+'\nS').join('\n');
-  return {...source,cutContent,paths,trim,sourceWidth:(trim[2]-trim[0])/PT,sourceHeight:(trim[3]-trim[1])/PT};
+  return {...source,paths,trim,sourceWidth:(trim[2]-trim[0])/PT,sourceHeight:(trim[3]-trim[1])/PT};
 }
 
 function validateLayout({roll, quantity, gap, margin}) {
@@ -560,30 +558,70 @@ function spot(context) {
   return context.obj(['Separation', 'CutContour', 'DeviceCMYK', fn]);
 }
 
-function addPanel(doc, items, plan, panel) {
+function addPanel(doc, items, plan, panel, cutting = false) {
   const page = doc.addPage([plan.roll*PT,panel.length*PT]);
   page.setCropBox(0,0, plan.roll*PT,panel.length*PT);
   page.setTrimBox(0,0, plan.roll*PT,panel.length*PT);
+  if (cutting) {
+    page.node.normalizedEntries().Resources.set(name('ColorSpace'),doc.context.obj({CC:spot(doc.context)}));
+  }
   const registered = new Set();
-  let mounted = '';
+  let mounted = cutting ? 'q /CC CS 1 SCN 0.25 w\n' : '';
   for (const [x, y, index=0, rotated=false] of panel.positions) {
-    const {ref,artwork,width,height} = items[index];
-    const label = 'Etiqueta'+index;
-    if (!registered.has(index)) {
-      page.node.setXObject(name(label), ref);
-      registered.add(index);
-    }
+    const {source,ref,artwork,width,height} = items[index];
     const matrix = rotated
       ? [0,-1,1,0,x*PT-artwork[1],(panel.length-y-width)*PT+artwork[2]]
       : [1,0,0,1,x*PT-artwork[0],(panel.length-y-height)*PT-artwork[1]];
-    mounted += 'q '+matrix.map(line).join(' ')+' cm /'+label+' Do Q\n';
+    if (cutting) {
+      mounted += pageCutPaths(source.paths,matrix);
+    } else {
+      const label = 'Etiqueta'+index;
+      if (!registered.has(index)) {
+        page.node.setXObject(name(label), ref);
+        registered.add(index);
+      }
+      mounted += 'q '+matrix.map(line).join(' ')+' cm /'+label+' Do Q\n';
+    }
   }
+  if (cutting) mounted += 'Q\n';
   mounted += 'q 0 0 0 1 k\n';
   for (const [x, y] of panel.marks) {
     mounted += [x*PT,(panel.length-y-3)*PT,3*PT,3*PT].map(line).join(' ') + ' re f\n';
   }
   mounted += 'Q\n';
   page.node.addContentStream(doc.context.register(doc.context.flateStream(encode(mounted))));
+}
+
+function pageCutPaths(paths,matrix) {
+  // Use one page-level stroke per subpath for importers that skip nested or compound paths.
+  let content = '';
+  for (const path of paths) {
+    let start = '', current = '', subpath = '', hasSegments = false;
+    for (const [op,...coordinates] of path) {
+      if (op === 'h') {
+        if (hasSegments && current !== start) subpath += start+' l\n';
+        subpath += 'h\n';
+        current = start;
+        continue;
+      }
+      const points = [];
+      for (let i=0; i<coordinates.length; i+=2) {
+        points.push(point(matrix,coordinates[i],coordinates[i+1]).map(line).join(' '));
+      }
+      current = points.at(-1);
+      if (op === 'm') {
+        if (hasSegments) content += subpath+'S\n';
+        start = current;
+        subpath = start+' m\n';
+        hasSegments = false;
+      } else {
+        subpath += points.join(' ')+' '+op+'\n';
+        hasSegments = true;
+      }
+    }
+    if (hasSegments) content += subpath+'S\n';
+  }
+  return content;
 }
 
 async function printDocument(source,plan) {
@@ -626,14 +664,8 @@ export async function renderSource(source) {
 export async function build(source,plan) {
   const cut=await P.PDFDocument.create();
   cut.setTitle('Plotter Fácil – Corte');
-  const resources=cut.context.obj({ColorSpace:{CC:spot(cut.context)}});
-  const forms=mountItems(source,plan).map((item) => {
-    const cutBox=item.artwork.map((value,index)=>value+(index<2?-1:1));
-    const form=cut.context.flateStream(encode(item.source.cutContent),{Type:'XObject',Subtype:'Form',FormType:1,
-      BBox:cutBox,Resources:resources});
-    return {...item,ref:cut.context.register(form)};
-  });
-  for (const panel of plan.panels) addPanel(cut,forms,plan,panel);
+  const items=mountItems(source,plan);
+  for (const panel of plan.panels) addPanel(cut,items,plan,panel,true);
   return Promise.all([printDocument(source ?? plan.items[0].source,plan),cut.save({useObjectStreams:false})]);
 }
 

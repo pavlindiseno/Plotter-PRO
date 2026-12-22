@@ -1,9 +1,9 @@
 const cachePrefix = 'plotter-facil-app-';
-const cacheName = cachePrefix + '3';
-const appScript = './app.mjs?v=9';
+const cacheName = cachePrefix + '4';
+const appScript = './app.mjs?v=10';
 const assets = [
   './', './manifest.webmanifest', './install.js?v=2', './style.css?v=6', appScript,
-  './engine.mjs?v=7', './contour.mjs?v=2', './plotter-logo.png',
+  './engine.mjs?v=8', './contour.mjs?v=3', './plotter-logo.png',
   './icon-192.png', './icon-512.png', './vendor/pdf-lib.js', './vendor/clipper.js',
   './vendor/pdf.mjs', './vendor/pdf.worker.mjs',
 ];

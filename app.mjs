@@ -1,5 +1,5 @@
-import {PT, inspectPages, openImage, artworkSize, scaleSource, withContour, layout, layoutMixed, build, renderSource, sample} from './engine.mjs?v=7';
-import {detect, offsetPaths} from './contour.mjs?v=2';
+import {PT, inspectPages, openImage, artworkSize, scaleSource, withContour, layout, layoutMixed, build, renderSource, sample} from './engine.mjs?v=8';
+import {detect, offsetPaths} from './contour.mjs?v=3';
 
 const by = (id) => document.getElementById(id);
 const fmt = (value) => value.toLocaleString('es-ES', {maximumFractionDigits:2});
